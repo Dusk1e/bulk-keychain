@@ -2935,4 +2935,51 @@ mod tests {
 
         assert!(other.sign_prepared(&prepared).is_err());
     }
+
+    #[test]
+    fn compact_parser_round_trips_an_emitted_builder_code() {
+        let to = Pubkey::from_bytes([9u8; 32]);
+        let order = Order::limit("BTC-USD", true, 100_000.0, 0.1, TimeInForce::Gtc)
+            .with_commission(to, 5)
+            .unwrap();
+
+        let prepared = prepare_message(
+            OrderItem::Order(order),
+            SignatureDomain::Devnet,
+            &Pubkey::from_bytes([1u8; 32]),
+            None,
+            Some(7),
+        )
+        .unwrap();
+
+        match parse_order_item_value(prepared.actions[0].clone()).unwrap() {
+            OrderItem::Order(parsed) => {
+                assert_eq!(parsed.commission, Some(Commission::new(to, 5).unwrap()));
+            }
+            other => panic!("expected an order, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn compact_market_order_keeps_builder_code() {
+        let to = Pubkey::from_bytes([4u8; 32]);
+        let item = parse_order_item_value(serde_json::json!({
+            "m": {
+                "c": "ETH-USD",
+                "b": false,
+                "sz": 1.25,
+                "r": false,
+                "i": false,
+                "builderCode": { "to": to.to_base58(), "fee": 7 },
+            }
+        }))
+        .unwrap();
+
+        match item {
+            OrderItem::Order(parsed) => {
+                assert_eq!(parsed.commission, Some(Commission::new(to, 7).unwrap()));
+            }
+            other => panic!("expected an order, got {other:?}"),
+        }
+    }
 }
