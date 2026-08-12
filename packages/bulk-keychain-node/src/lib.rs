@@ -1670,4 +1670,60 @@ mod tests {
         let error = OrderItem::try_from(input).unwrap_err();
         assert!(error.to_string().contains("trig.iso"));
     }
+
+    fn limit_order_with_on_fill() -> serde_json::Value {
+        serde_json::json!({
+            "item_type": "order",
+            "symbol": "BTC-USD",
+            "is_buy": true,
+            "price": 100_000.0,
+            "size": 0.1,
+            "order_type": { "type_name": "limit", "tif": "GTC" },
+            "on_fill": {
+                "actions": [{
+                    "item_type": "order",
+                    "symbol": "BTC-USD",
+                    "is_buy": false,
+                    "price": 0.0,
+                    "size": 0.1,
+                    "reduce_only": true,
+                    "order_type": { "type_name": "market" },
+                }],
+            },
+        })
+    }
+
+    #[test]
+    fn order_with_on_fill_becomes_an_on_fill_action() {
+        let input: OrderInput = serde_json::from_value(limit_order_with_on_fill()).unwrap();
+
+        match OrderItem::try_from(input).unwrap() {
+            OrderItem::OnFill(on_fill) => {
+                assert!(matches!(*on_fill.trigger, OrderItem::Order(_)));
+                assert_eq!(on_fill.actions.len(), 1);
+            }
+            other => panic!("attached onFill was dropped; got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sign_emits_the_on_fill_action_for_an_attached_on_fill() {
+        let keypair = NativeKeypair::new();
+        let mut signer = NativeSigner::new(&keypair, "devnet".to_string()).unwrap();
+
+        let signed = signer
+            .sign(
+                serde_json::from_value(limit_order_with_on_fill()).unwrap(),
+                Some(7.0),
+            )
+            .unwrap();
+
+        let actions: Vec<serde_json::Value> = serde_json::from_str(&signed.actions).unwrap();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            actions[0].get("of").is_some(),
+            "expected an on-fill action, got {}",
+            signed.actions
+        );
+    }
 }
